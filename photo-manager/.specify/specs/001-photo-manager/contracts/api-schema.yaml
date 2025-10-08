@@ -1,0 +1,627 @@
+openapi: 3.0.3
+info:
+  title: Photo Manager API
+  description: REST API for Photo Manager application with Spring AI integration
+  version: 1.0.0
+  contact:
+    name: Photo Manager Team
+    email: support@photomanager.com
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /api/photos:
+    get:
+      summary: Get all photos with pagination
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            default: dateImported
+            enum: [dateImported, dateTaken, fileName, fileSize]
+        - name: direction
+          in: query
+          schema:
+            type: string
+            default: desc
+            enum: [asc, desc]
+      responses:
+        '200':
+          description: List of photos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_PhotoList'
+        '500':
+          description: Internal server error
+
+    post:
+      summary: Upload a new photo
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Photo file to upload
+                albumId:
+                  type: integer
+                  description: Optional album ID to add photo to
+      responses:
+        '201':
+          description: Photo uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Photo'
+        '400':
+          description: Invalid request
+        '413':
+          description: File too large
+        '500':
+          description: Internal server error
+
+  /api/photos/search:
+    get:
+      summary: Search photos by various criteria
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Search query string
+        - name: tag
+          in: query
+          schema:
+            type: string
+            description: Filter by specific tag
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date
+            description: Start date filter (YYYY-MM-DD)
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date
+            description: End date filter (YYYY-MM-DD)
+        - name: albumId
+          in: query
+          schema:
+            type: integer
+            description: Filter by album ID
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_PhotoList'
+        '400':
+          description: Invalid search parameters
+        '500':
+          description: Internal server error
+
+  /api/photos/{id}:
+    get:
+      summary: Get photo by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Photo details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Photo'
+        '404':
+          description: Photo not found
+        '500':
+          description: Internal server error
+
+    put:
+      summary: Update photo metadata
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhotoUpdateRequest'
+      responses:
+        '200':
+          description: Photo updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Photo'
+        '400':
+          description: Invalid request data
+        '404':
+          description: Photo not found
+        '500':
+          description: Internal server error
+
+    delete:
+      summary: Delete a photo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Photo deleted successfully
+        '404':
+          description: Photo not found
+        '500':
+          description: Internal server error
+
+  /api/photos/{id}/analyze:
+    post:
+      summary: Analyze photo using Spring AI
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Photo analyzed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Photo'
+        '404':
+          description: Photo not found
+        '429':
+          description: AI service quota exceeded
+        '500':
+          description: Internal server error
+
+  /api/photos/{id}/thumbnail:
+    get:
+      summary: Get photo thumbnail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Thumbnail image
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Photo not found
+        '500':
+          description: Internal server error
+
+  /api/photos/{id}/download:
+    get:
+      summary: Download original photo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Original photo file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Photo not found
+        '500':
+          description: Internal server error
+
+  /api/albums:
+    get:
+      summary: Get all albums
+      responses:
+        '200':
+          description: List of albums
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_AlbumList'
+        '500':
+          description: Internal server error
+
+    post:
+      summary: Create a new album
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlbumCreateRequest'
+      responses:
+        '201':
+          description: Album created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Album'
+        '400':
+          description: Invalid request data
+        '500':
+          description: Internal server error
+
+  /api/albums/{id}:
+    get:
+      summary: Get album by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Album details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Album'
+        '404':
+          description: Album not found
+        '500':
+          description: Internal server error
+
+    put:
+      summary: Update album
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlbumUpdateRequest'
+      responses:
+        '200':
+          description: Album updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Album'
+        '400':
+          description: Invalid request data
+        '404':
+          description: Album not found
+        '500':
+          description: Internal server error
+
+    delete:
+      summary: Delete an album
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Album deleted successfully
+        '404':
+          description: Album not found
+        '500':
+          description: Internal server error
+
+  /api/albums/{id}/photos:
+    post:
+      summary: Add photos to album
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPhotosRequest'
+      responses:
+        '200':
+          description: Photos added to album successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_Album'
+        '400':
+          description: Invalid request data
+        '404':
+          description: Album or photos not found
+        '500':
+          description: Internal server error
+
+  /api/tags:
+    get:
+      summary: Get all tags
+      parameters:
+        - name: aiGenerated
+          in: query
+          schema:
+            type: boolean
+            description: Filter by AI-generated tags
+        - name: minConfidence
+          in: query
+          schema:
+            type: number
+            format: float
+            minimum: 0
+            maximum: 1
+            description: Minimum confidence score
+      responses:
+        '200':
+          description: List of tags
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse_TagList'
+        '500':
+          description: Internal server error
+
+components:
+  schemas:
+    Photo:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        fileName:
+          type: string
+        filePath:
+          type: string
+        fileSize:
+          type: integer
+          format: int64
+        mimeType:
+          type: string
+        dateTaken:
+          type: string
+          format: date-time
+        dateImported:
+          type: string
+          format: date-time
+        width:
+          type: integer
+        height:
+          type: integer
+        aiDescription:
+          type: string
+        aiConfidence:
+          type: number
+          format: float
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+        albumId:
+          type: integer
+          format: int64
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+        thumbnailUrl:
+          type: string
+
+    Tag:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        aiGenerated:
+          type: boolean
+        confidenceScore:
+          type: number
+          format: float
+
+    Album:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        coverPhotoId:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        photoCount:
+          type: integer
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Photo'
+
+    PhotoUpdateRequest:
+      type: object
+      properties:
+        fileName:
+          type: string
+        dateTaken:
+          type: string
+          format: date-time
+        albumId:
+          type: integer
+          format: int64
+
+    AlbumCreateRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          maxLength: 1000
+
+    AlbumUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          maxLength: 1000
+        coverPhotoId:
+          type: integer
+          format: int64
+
+    AddPhotosRequest:
+      type: object
+      required:
+        - photoIds
+      properties:
+        photoIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+
+    ApiResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    ApiResponse_Photo:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Photo'
+
+    ApiResponse_PhotoList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                content:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Photo'
+                totalElements:
+                  type: integer
+                totalPages:
+                  type: integer
+                size:
+                  type: integer
+                number:
+                  type: integer
+
+    ApiResponse_Album:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/Album'
+
+    ApiResponse_AlbumList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Album'
+
+    ApiResponse_TagList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponse'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Tag'
+
+security:
+  - BearerAuth: []
+
+securitySchemes:
+  BearerAuth:
+    type: http
+    scheme: bearer
+    bearerFormat: JWT
+
+tags:
+  - name: Photos
+    description: Photo management operations
+  - name: Albums
+    description: Album management operations
+  - name: Tags
+    description: Tag management operations
+  - name: AI
+    description: AI analysis operations

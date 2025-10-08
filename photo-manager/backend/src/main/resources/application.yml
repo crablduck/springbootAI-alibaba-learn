@@ -1,0 +1,63 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: photo-manager
+
+  datasource:
+    url: jdbc:sqlite:data/photo-manager.db
+    driver-class-name: org.sqlite.JDBC
+    username: sa
+    password: password
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        dialect: org.hibernate.community.dialect.SQLiteDialect
+
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:your-openai-api-key}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      chat:
+        options:
+          model: gpt-4-vision-preview
+          temperature: 0.3
+      image:
+        options:
+          model: gpt-4-vision-preview
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.photomanager: DEBUG
+    org.springframework.ai: DEBUG
+    org.springframework.web: DEBUG
+
+file:
+  storage:
+    path: ${FILE_STORAGE_PATH:./data/photos}
+    temp-path: ${FILE_TEMP_PATH:./data/temp}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
