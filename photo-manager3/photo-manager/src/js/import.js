@@ -1,13 +1,12 @@
 import { db } from './database.js'
 
-// Import piexifjs for EXIF data extraction
-import piexifjs from 'piexifjs'
-
 const loadPiexifjs = async () => {
   try {
+    // Use dynamic import to avoid Vite bundling issues
+    const piexifjs = await import('piexifjs/piexif.js')
     return piexifjs
   } catch (error) {
-    console.warn('piexifjs not available, using fallback EXIF extraction')
+    console.warn('piexifjs not available, using fallback EXIF extraction', error)
     return null
   }
 }
