@@ -1,3 +1,5 @@
+import { db } from './database.js'
+
 export class PhotoGrid {
   constructor(app) {
     this.app = app
@@ -157,9 +159,23 @@ export class PhotoGrid {
 
   async generateThumbnail(photoId, thumbnailElement) {
     try {
-      // In a real implementation, this would use Canvas API
-      // For now, we'll use a placeholder
-      this.showPlaceholder(thumbnailElement)
+      // Get the photo data from the database
+      const photo = await db.photos.get(photoId)
+
+      if (!photo) {
+        this.showPlaceholder(thumbnailElement)
+        return
+      }
+
+      // If we have the original file data, generate thumbnail
+      // In a real implementation, we would need to handle file access
+      // For now, we'll use the existing thumbnail_data or create a placeholder
+      if (photo.thumbnail_data) {
+        const thumbnailUrl = this.blobToUrl(photo.thumbnail_data)
+        this.displayThumbnail(thumbnailElement, thumbnailUrl)
+      } else {
+        this.showPlaceholder(thumbnailElement)
+      }
     } catch (error) {
       console.error('Failed to generate thumbnail:', error)
       this.showPlaceholder(thumbnailElement)

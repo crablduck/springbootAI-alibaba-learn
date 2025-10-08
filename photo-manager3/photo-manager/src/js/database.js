@@ -4,9 +4,9 @@ class PhotoManagerDB extends Dexie {
   constructor() {
     super('PhotoManagerDB')
 
-    this.version(1).stores({
+    this.version(2).stores({
       albums: '++id, name, display_name, year, month, photo_count, cover_photo_id, created_at, updated_at',
-      photos: '++id, filename, file_path, file_size, mime_type, width, height, shooting_date, file_modified_date, thumbnail_data, album_id',
+      photos: '++id, filename, file_path, file_size, mime_type, width, height, shooting_date, file_modified_date, thumbnail_data, album_id, camera, make, model, iso, aperture, shutter, focal, gps_latitude, gps_longitude, gps_altitude',
       album_order: '++id, album_id, position, created_at, updated_at',
       search_index: '++id, photo_id, search_text',
       settings: 'key, value, updated_at'
@@ -116,13 +116,34 @@ class PhotoManagerDB extends Dexie {
         shooting_date: photoData.shooting_date,
         file_modified_date: photoData.file_modified_date,
         thumbnail_data: photoData.thumbnail_data,
-        album_id: photoData.album_id
+        album_id: photoData.album_id,
+        camera: photoData.camera || '',
+        make: photoData.make || '',
+        model: photoData.model || '',
+        iso: photoData.iso || 0,
+        aperture: photoData.aperture || 0,
+        shutter: photoData.shutter || '',
+        focal: photoData.focal || 0,
+        gps_latitude: photoData.gps_latitude || null,
+        gps_longitude: photoData.gps_longitude || null,
+        gps_altitude: photoData.gps_altitude || null
       })
 
       // Add to search index
+      const searchText = [
+        photoData.filename,
+        photoData.camera,
+        photoData.make,
+        photoData.model,
+        photoData.shooting_date ? new Date(photoData.shooting_date).toLocaleDateString() : '',
+        photoData.iso ? `ISO${photoData.iso}` : '',
+        photoData.aperture ? `f/${photoData.aperture}` : '',
+        photoData.focal ? `${photoData.focal}mm` : ''
+      ].filter(Boolean).join(' ').toLowerCase()
+
       await this.search_index.add({
         photo_id: photo,
-        search_text: `${photoData.filename} ${photoData.shooting_date || ''}`.toLowerCase()
+        search_text: searchText
       })
 
       return photo

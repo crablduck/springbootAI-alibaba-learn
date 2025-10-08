@@ -1,5 +1,20 @@
 import { db } from './database.js'
 
+// Import piexifjs for EXIF data extraction
+const loadPiexifjs = async () => {
+  try {
+    if (typeof window !== 'undefined' && window.piexifjs) {
+      return window.piexifjs
+    }
+    // For Vite, we need to import it as a module
+    const piexifjs = await import('piexifjs')
+    return piexifjs.default || piexifjs
+  } catch (error) {
+    console.warn('piexifjs not available, using fallback EXIF extraction')
+    return null
+  }
+}
+
 export class ImportManager {
   constructor(app) {
     this.app = app
@@ -259,7 +274,18 @@ export class ImportManager {
         shooting_date: shootingDate,
         file_modified_date: new Date(file.lastModified),
         thumbnail_data: thumbnailData,
-        album_id: album.id
+        album_id: album.id,
+        // Add EXIF metadata
+        camera: exifData.camera || '',
+        make: exifData.make || '',
+        model: exifData.model || '',
+        iso: exifData.iso || 0,
+        aperture: exifData.aperture || 0,
+        shutter: exifData.shutter || '',
+        focal: exifData.focal || 0,
+        gps_latitude: exifData.gps?.latitude || null,
+        gps_longitude: exifData.gps?.longitude || null,
+        gps_altitude: exifData.gps?.altitude || null
       }
 
       const photoId = await db.addPhoto(photoData)
@@ -273,21 +299,206 @@ export class ImportManager {
 
   async extractEXIFData(file) {
     try {
-      // For now, we'll use basic file data
-      // In a real implementation, we would use piexifjs or similar library
-      return {
-        date: new Date(file.lastModified),
-        width: 0,
-        height: 0
+      // Load piexifjs
+      const piexif = await loadPiexifjs()
+
+      if (!piexif) {
+        // Fallback to basic file data
+        return {
+          date: new Date(file.lastModified),
+          width: 0,
+          height: 0,
+          camera: '',
+          make: '',
+          model: '',
+          iso: 0,
+          aperture: 0,
+          shutter: '',
+          focal: 0
+        }
       }
+
+      // Read file as array buffer for EXIF extraction
+      const arrayBuffer = await file.arrayBuffer()
+
+      try {
+        // Extract EXIF data
+        const exif = piexif.load(arrayBuffer)
+
+        // Parse EXIF data
+        const ifd0 = exif['0th'] || {}
+        const exifIfd = exif['Exif'] || {}
+        const gps = exif['GPS'] || {}
+
+        // Extract date from EXIF
+        let exifDate = null
+        if (exifIfd['36867']) { // DateTimeOriginal
+          exifDate = this.parseEXIFDate(exifIfd['36867'])
+        } else if (exifIfd['36868']) { // DateTimeDigitized
+          exifDate = this.parseEXIFDate(exifIfd['36868'])
+        } else if (ifd0['306']) { // DateTime
+          exifDate = this.parseEXIFDate(ifd0['306'])
+        }
+
+        // Extract camera info
+        const make = ifd0['271'] || '' // Make
+        const model = ifd0['272'] || '' // Model
+        const camera = make && model ? `${make} ${model}` : (make || model || '')
+
+        // Extract photo settings
+        const iso = exifIfd['34855'] || 0 // ISOSpeedRatings
+        const aperture = exifIfd['33437'] || 0 // FNumber
+        const shutter = exifIfd['33434'] || '' // ExposureTime
+        const focal = exifIfd['37386'] || 0 // FocalLength
+
+        // Extract image dimensions
+        let width = 0
+        let height = 0
+        if (exifIfd['40962'] && exifIfd['40963']) {
+          width = exifIfd['40962'] // PixelXDimension
+          height = exifIfd['40963'] // PixelYDimension
+        }
+
+        // Get image dimensions from image tag if not in EXIF
+        if (width === 0 || height === 0) {
+          const dimensions = await this.getImageDimensions(file)
+          width = dimensions.width
+          height = dimensions.height
+        }
+
+        return {
+          date: exifDate || new Date(file.lastModified),
+          width,
+          height,
+          camera,
+          make,
+          model,
+          iso,
+          aperture,
+          shutter,
+          focal,
+          gps: gps ? {
+            latitude: this.parseGPSLatitude(gps),
+            longitude: this.parseGPSLongitude(gps),
+            altitude: gps['6'] || 0
+          } : null
+        }
+
+      } catch (exifError) {
+        console.warn('No EXIF data found, using fallback:', exifError)
+
+        // If no EXIF data, get dimensions from the image
+        const dimensions = await this.getImageDimensions(file)
+
+        return {
+          date: new Date(file.lastModified),
+          width: dimensions.width,
+          height: dimensions.height,
+          camera: '',
+          make: '',
+          model: '',
+          iso: 0,
+          aperture: 0,
+          shutter: '',
+          focal: 0
+        }
+      }
+
     } catch (error) {
       console.error('Failed to extract EXIF data:', error)
-      return {
-        date: new Date(file.lastModified),
-        width: 0,
-        height: 0
+
+      // Fallback to basic file data
+      try {
+        const dimensions = await this.getImageDimensions(file)
+        return {
+          date: new Date(file.lastModified),
+          width: dimensions.width,
+          height: dimensions.height,
+          camera: '',
+          make: '',
+          model: '',
+          iso: 0,
+          aperture: 0,
+          shutter: '',
+          focal: 0
+        }
+      } catch (dimError) {
+        return {
+          date: new Date(file.lastModified),
+          width: 0,
+          height: 0,
+          camera: '',
+          make: '',
+          model: '',
+          iso: 0,
+          aperture: 0,
+          shutter: '',
+          focal: 0
+        }
       }
     }
+  }
+
+  parseEXIFDate(dateString) {
+    try {
+      // EXIF date format: "YYYY:MM:DD HH:MM:SS"
+      const match = dateString.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/)
+      if (match) {
+        const [, year, month, day, hour, minute, second] = match
+        return new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}`)
+      }
+      return new Date(dateString)
+    } catch (error) {
+      console.warn('Failed to parse EXIF date:', dateString, error)
+      return null
+    }
+  }
+
+  parseGPSLatitude(gps) {
+    try {
+      if (!gps['2'] || !gps['1']) return null
+
+      const latitudeRef = gps['1'] // 'N' or 'S'
+      const latitude = gps['2'] // Array [degrees, minutes, seconds]
+
+      let lat = latitude[0] + latitude[1] / 60 + latitude[2] / 3600
+      if (latitudeRef === 'S') lat = -lat
+
+      return lat
+    } catch (error) {
+      console.warn('Failed to parse GPS latitude:', error)
+      return null
+    }
+  }
+
+  parseGPSLongitude(gps) {
+    try {
+      if (!gps['4'] || !gps['3']) return null
+
+      const longitudeRef = gps['3'] // 'E' or 'W'
+      const longitude = gps['4'] // Array [degrees, minutes, seconds]
+
+      let lng = longitude[0] + longitude[1] / 60 + longitude[2] / 3600
+      if (longitudeRef === 'W') lng = -lng
+
+      return lng
+    } catch (error) {
+      console.warn('Failed to parse GPS longitude:', error)
+      return null
+    }
+  }
+
+  async getImageDimensions(file) {
+    return new Promise((resolve) => {
+      const img = new Image()
+      img.onload = () => {
+        resolve({ width: img.width, height: img.height })
+      }
+      img.onerror = () => {
+        resolve({ width: 0, height: 0 })
+      }
+      img.src = URL.createObjectURL(file)
+    })
   }
 
   async generateThumbnail(file) {
