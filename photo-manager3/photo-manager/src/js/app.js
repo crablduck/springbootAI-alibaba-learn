@@ -24,9 +24,6 @@ class PhotoManagerApp {
         return
       }
 
-      // Ensure all albums have order entries (for migration)
-      await db.ensureAlbumOrderEntries()
-
       // Initialize managers
       this.managers.album = new AlbumManager(this)
       this.managers.photoGrid = new PhotoGrid(this)

@@ -238,13 +238,10 @@ export class AlbumManager {
 
     try {
       // Update all album positions in the database
-      await db.transaction('rw', db.album_order, async () => {
-        // Update positions for all affected albums
-        for (let i = 0; i < albumCards.length; i++) {
-          const cardAlbumId = parseInt(albumCards[i].dataset.albumId)
-          await db.updateAlbumOrder(cardAlbumId, i)
-        }
-      })
+      for (let i = 0; i < albumCards.length; i++) {
+        const cardAlbumId = parseInt(albumCards[i].dataset.albumId)
+        await db.updateAlbumOrder(cardAlbumId, i)
+      }
 
       // Show visual feedback
       this.app.showToast('Album order updated', 'success')
@@ -328,9 +325,18 @@ export class AlbumManager {
   }
 
   createAlbumCard(album, cover = null) {
-    const albumDate = new Date(album.year, album.month - 1)
-    const monthName = albumDate.toLocaleDateString('en-US', { month: 'long' })
-    const displayName = album.display_name || `${monthName} ${album.year}`
+    // Parse date_key to get year and month
+    let year, month, displayName
+    if (album.date_key) {
+      [year, month] = album.date_key.split('-').map(Number)
+      const albumDate = new Date(year, month - 1)
+      const monthName = albumDate.toLocaleDateString('en-US', { month: 'long' })
+      displayName = album.display_name || `${monthName} ${year}`
+    } else {
+      year = new Date().getFullYear()
+      month = new Date().getMonth() + 1
+      displayName = album.display_name || album.name
+    }
 
     // Determine album type and badges
     let badgeHtml = ''
@@ -340,7 +346,8 @@ export class AlbumManager {
       badgeHtml = '<span class="album-badge smart">All Photos</span>'
     } else if (album.name === 'recent') {
       badgeHtml = '<span class="album-badge recent">Recent</span>'
-    } else if (album.name.startsWith(`${album.year}-`)) {
+    } else if (album.date_key) {
+      const albumDate = new Date(year, month - 1)
       const dateStr = albumDate.toLocaleDateString('en-US', {
         month: 'short',
         year: 'numeric'
@@ -366,7 +373,7 @@ export class AlbumManager {
     }
 
     // Generate album stats
-    const statsHtml = this.createAlbumStats(album)
+    const statsHtml = this.createAlbumStats(album, year, month)
 
     return `
       <div class="album-card" data-album-id="${album.id}">
@@ -378,7 +385,7 @@ export class AlbumManager {
         <div class="album-info">
           <h3 class="album-name">
             <span>${displayName}</span>
-            ${album.photo_count > 0 ? `<span style="font-size: 0.875rem; font-weight: normal;">📷 ${album.photo_count}</span>` : ''}
+            ${album.actual_photo_count > 0 ? `<span style="font-size: 0.875rem; font-weight: normal;">📷 ${album.actual_photo_count}</span>` : ''}
           </h3>
           ${statsHtml}
         </div>
@@ -386,31 +393,34 @@ export class AlbumManager {
     `
   }
 
-  createAlbumStats(album) {
+  createAlbumStats(album, year = null, month = null) {
+    const photoCount = album.actual_photo_count || album.photo_count || 0
+
     if (album.name === 'all-photos') {
       return `
         <div class="album-stats">
           <span class="album-stat">📊 All Photos</span>
-          <span class="album-stat">${album.photo_count} total</span>
+          <span class="album-stat">${photoCount} total</span>
         </div>
       `
     } else if (album.name === 'recent') {
       return `
         <div class="album-stats">
           <span class="album-stat">🕐 Last 30 days</span>
-          <span class="album-stat">${album.photo_count} photos</span>
+          <span class="album-stat">${photoCount} photos</span>
         </div>
       `
     } else {
-      const albumDate = new Date(album.year, album.month - 1)
-      const daysInMonth = new Date(album.year, album.month, 0).getDate()
-      const avgPhotosPerDay = album.photo_count > 0 ? (album.photo_count / daysInMonth).toFixed(1) : 0
+      const albumYear = year || parseInt(album.date_key?.split('-')[0]) || new Date().getFullYear()
+      const albumMonth = month || parseInt(album.date_key?.split('-')[1]) || new Date().getMonth() + 1
+      const daysInMonth = new Date(albumYear, albumMonth, 0).getDate()
+      const avgPhotosPerDay = photoCount > 0 ? (photoCount / daysInMonth).toFixed(1) : 0
 
       // Get additional album information
       const hasCover = album.cover_photo_id ? '🖼️' : '📷'
-      const sizeText = album.photo_count === 0 ? 'Empty' :
-                     album.photo_count === 1 ? '1 photo' :
-                     `${album.photo_count} photos`
+      const sizeText = photoCount === 0 ? 'Empty' :
+                     photoCount === 1 ? '1 photo' :
+                     `${photoCount} photos`
 
       return `
         <div class="album-stats">
@@ -437,10 +447,7 @@ export class AlbumManager {
         await this.updateAlbumCover(albumId, coverPhoto.id)
 
         // Update the album cover in the database
-        await db.albums.update(albumId, {
-          cover_photo_id: coverPhoto.id,
-          updated_at: new Date()
-        })
+        await db.run('UPDATE albums SET cover_photo_id = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [coverPhoto.id, albumId])
 
         await this.app.loadAlbums()
         this.app.showToast('Album cover updated', 'success')
@@ -448,8 +455,8 @@ export class AlbumManager {
       }
 
       // For multiple photos, cycle through them with each click
-      const album = await db.albums.get(albumId)
-      const currentCoverId = album.cover_photo_id
+      const albumResult = await db.get('SELECT cover_photo_id FROM albums WHERE id = ?', [albumId])
+      const currentCoverId = albumResult && albumResult.values && albumResult.values.length > 0 ? albumResult.values[0][0] : null
 
       // Find current cover index
       let currentIndex = 0
@@ -464,10 +471,7 @@ export class AlbumManager {
       await this.updateAlbumCover(albumId, coverPhoto.id)
 
       // Update the album cover in the database
-      await db.albums.update(albumId, {
-        cover_photo_id: coverPhoto.id,
-        updated_at: new Date()
-      })
+      await db.run('UPDATE albums SET cover_photo_id = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [coverPhoto.id, albumId])
 
       await this.app.loadAlbums()
       this.app.showToast(`Album cover updated (${nextIndex + 1}/${photos.length})`, 'success')
@@ -479,11 +483,17 @@ export class AlbumManager {
 
   async editAlbum(albumId) {
     try {
-      const album = await db.albums.get(albumId)
+      const albumResult = await db.get('SELECT * FROM albums WHERE id = ?', [albumId])
 
-      if (!album) {
+      if (!albumResult || !albumResult.values || albumResult.values.length === 0) {
         this.app.showToast('Album not found', 'error')
         return
+      }
+
+      const album = {
+        id: albumResult.values[0][0],
+        name: albumResult.values[0][1],
+        display_name: albumResult.values[0][1] // In our schema, name is the display name
       }
 
       // Don't allow editing smart albums
@@ -496,10 +506,7 @@ export class AlbumManager {
       const newName = prompt('Enter new album name:', album.display_name)
 
       if (newName && newName.trim() !== '' && newName.trim() !== album.display_name) {
-        await db.albums.update(albumId, {
-          display_name: newName.trim(),
-          updated_at: new Date()
-        })
+        await db.run('UPDATE albums SET name = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [newName.trim(), albumId])
 
         // Refresh the albums view
         await this.app.loadAlbums()
@@ -514,11 +521,17 @@ export class AlbumManager {
 
   async deleteAlbum(albumId) {
     try {
-      const album = await db.albums.get(albumId)
+      const albumResult = await db.get('SELECT * FROM albums WHERE id = ?', [albumId])
 
-      if (!album) {
+      if (!albumResult || !albumResult.values || albumResult.values.length === 0) {
         this.app.showToast('Album not found', 'error')
         return
+      }
+
+      const album = {
+        id: albumResult.values[0][0],
+        name: albumResult.values[0][1],
+        display_name: albumResult.values[0][1]
       }
 
       // Don't allow deletion of smart albums
@@ -528,14 +541,11 @@ export class AlbumManager {
       }
 
       if (confirm(`Are you sure you want to delete "${album.display_name}"? This will not delete the photos, only remove them from this album.`)) {
-        // Remove album assignment from photos
-        await db.photos
-          .where('album_id')
-          .equals(albumId)
-          .modify({ album_id: 0 })
+        // Remove album assignment from photos (set to unassigned)
+        await db.run('UPDATE photos SET album_id = NULL WHERE album_id = ?', [albumId])
 
         // Delete the album
-        await db.albums.delete(albumId)
+        await db.run('DELETE FROM albums WHERE id = ?', [albumId])
 
         // Refresh the albums view
         await this.app.loadAlbums()
@@ -552,10 +562,12 @@ export class AlbumManager {
     if (album.cover_photo_id) {
       try {
         // Try to get the cover photo from database
-        const coverPhoto = await db.photos.get(album.cover_photo_id)
-        if (coverPhoto && coverPhoto.thumbnail_data) {
-          const thumbnailUrl = this.blobToUrl(coverPhoto.thumbnail_data)
-          return `<img src="${thumbnailUrl}" alt="${album.name}" />`
+        const coverPhotoResult = await db.get('SELECT thumbnail_path FROM photos WHERE id = ?', [album.cover_photo_id])
+        if (coverPhotoResult && coverPhotoResult.values && coverPhotoResult.values.length > 0) {
+          const thumbnailPath = coverPhotoResult.values[0][0]
+          if (thumbnailPath) {
+            return `<img src="${thumbnailPath}" alt="${album.name}" />`
+          }
         }
       } catch (error) {
         console.warn('Failed to load cover photo:', error)
@@ -567,11 +579,10 @@ export class AlbumManager {
       const photos = await db.getAlbumPhotos(album.id)
       if (photos.length > 0) {
         const firstPhoto = photos[0]
-        if (firstPhoto.thumbnail_data) {
-          const thumbnailUrl = this.blobToUrl(firstPhoto.thumbnail_data)
+        if (firstPhoto.thumbnail_path) {
           // Update the album cover
           await this.updateAlbumCover(album.id, firstPhoto.id)
-          return `<img src="${thumbnailUrl}" alt="${album.name}" />`
+          return `<img src="${firstPhoto.thumbnail_path}" alt="${album.name}" />`
         }
       }
     } catch (error) {
@@ -642,15 +653,16 @@ export class AlbumManager {
       const year = photoDate.getFullYear()
       const month = photoDate.getMonth() + 1
       const albumName = `${year}-${month.toString().padStart(2, '0')}`
+      const dateKey = `${year}-${month.toString().padStart(2, '0')}`
       const monthName = photoDate.toLocaleDateString('en-US', { month: 'long' })
       const displayName = `${monthName} ${year}`
 
-      const album = await db.createAlbum(albumName, displayName, year, month)
+      const albumId = await db.createAlbum(albumName, dateKey)
 
       // Show success notification
       this.app.showToast(`Created album: ${displayName}`, 'success')
 
-      return album
+      return { id: albumId, name: albumName, display_name: displayName, date_key: dateKey }
     } catch (error) {
       console.error('Failed to create album:', error)
       throw error
@@ -663,13 +675,16 @@ export class AlbumManager {
       const month = photoDate.getMonth() + 1
       const albumName = `${year}-${month.toString().padStart(2, '0')}`
 
-      const album = await db.albums
-        .where('name')
-        .equals(albumName)
-        .first()
+      const albumResult = await db.get('SELECT * FROM albums WHERE name = ?', [albumName])
 
-      if (!album) {
+      if (!albumResult || !albumResult.values || albumResult.values.length === 0) {
         return await this.createAlbumFromPhotoDate(photoDate)
+      }
+
+      const album = {
+        id: albumResult.values[0][0],
+        name: albumResult.values[0][1],
+        date_key: albumResult.values[0][2]
       }
 
       return album
@@ -681,15 +696,10 @@ export class AlbumManager {
 
   async updateAlbumPhotoCount(albumId) {
     try {
-      const photoCount = await db.photos
-        .where('album_id')
-        .equals(albumId)
-        .count()
+      const photoCountResult = await db.get('SELECT COUNT(*) as count FROM photos WHERE album_id = ?', [albumId])
+      const photoCount = photoCountResult && photoCountResult.values && photoCountResult.values.length > 0 ? photoCountResult.values[0][0] : 0
 
-      await db.albums.update(albumId, {
-        photo_count: photoCount,
-        updated_at: new Date()
-      })
+      await db.run('UPDATE albums SET photo_count = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [photoCount, albumId])
 
       return photoCount
     } catch (error) {
@@ -700,10 +710,7 @@ export class AlbumManager {
 
   async updateAlbumCover(albumId, photoId) {
     try {
-      await db.albums.update(albumId, {
-        cover_photo_id: photoId,
-        updated_at: new Date()
-      })
+      await db.run('UPDATE albums SET cover_photo_id = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [photoId, albumId])
     } catch (error) {
       console.error('Failed to update album cover:', error)
       throw error
@@ -713,7 +720,8 @@ export class AlbumManager {
   async getAlbumStats() {
     try {
       const albums = await db.getAlbums()
-      const totalPhotos = await db.photos.count()
+      const totalPhotosResult = await db.get('SELECT COUNT(*) as count FROM photos')
+      const totalPhotos = totalPhotosResult && totalPhotosResult.values && totalPhotosResult.values.length > 0 ? totalPhotosResult.values[0][0] : 0
 
       const stats = {
         totalAlbums: albums.length,
@@ -724,17 +732,25 @@ export class AlbumManager {
       }
 
       if (albums.length > 0) {
-        stats.oldestAlbum = albums.reduce((oldest, album) =>
-          album.year < oldest.year || (album.year === oldest.year && album.month < oldest.month) ? album : oldest
-        )
+        stats.oldestAlbum = albums.reduce((oldest, album) => {
+          const albumYear = parseInt(album.date_key?.split('-')[0]) || 0
+          const albumMonth = parseInt(album.date_key?.split('-')[1]) || 0
+          const oldestYear = parseInt(oldest.date_key?.split('-')[0]) || 0
+          const oldestMonth = parseInt(oldest.date_key?.split('-')[1]) || 0
+          return albumYear < oldestYear || (albumYear === oldestYear && albumMonth < oldestMonth) ? album : oldest
+        })
 
-        stats.newestAlbum = albums.reduce((newest, album) =>
-          album.year > newest.year || (album.year === newest.year && album.month > newest.month) ? album : newest
-        )
+        stats.newestAlbum = albums.reduce((newest, album) => {
+          const albumYear = parseInt(album.date_key?.split('-')[0]) || 0
+          const albumMonth = parseInt(album.date_key?.split('-')[1]) || 0
+          const newestYear = parseInt(newest.date_key?.split('-')[0]) || 0
+          const newestMonth = parseInt(newest.date_key?.split('-')[1]) || 0
+          return albumYear > newestYear || (albumYear === newestYear && albumMonth > newestMonth) ? album : newest
+        })
 
         // Group photos by year
         albums.forEach(album => {
-          const year = album.year
+          const year = parseInt(album.date_key?.split('-')[0]) || new Date().getFullYear()
           if (!stats.photosByYear[year]) {
             stats.photosByYear[year] = {
               albumCount: 0,
@@ -742,7 +758,7 @@ export class AlbumManager {
             }
           }
           stats.photosByYear[year].albumCount++
-          stats.photosByYear[year].photoCount += album.photo_count
+          stats.photosByYear[year].photoCount += album.actual_photo_count || album.photo_count || 0
         })
       }
 
@@ -758,21 +774,15 @@ export class AlbumManager {
       const smartAlbums = []
 
       // Create "All Photos" album
-      const totalPhotos = await db.photos.count()
-      if (totalPhotos > 0) {
-        const allPhotosAlbum = await db.albums
-          .where('name')
-          .equals('all-photos')
-          .first()
+      const totalPhotosResult = await db.get('SELECT COUNT(*) as count FROM photos')
+      const totalPhotos = totalPhotosResult && totalPhotosResult.values && totalPhotosResult.values.length > 0 ? totalPhotosResult.values[0][0] : 0
 
-        if (!allPhotosAlbum) {
-          const album = await db.createAlbum(
-            'all-photos',
-            'All Photos',
-            new Date().getFullYear(),
-            new Date().getMonth() + 1
-          )
-          smartAlbums.push(album)
+      if (totalPhotos > 0) {
+        const allPhotosAlbumResult = await db.get('SELECT * FROM albums WHERE name = ?', ['all-photos'])
+
+        if (!allPhotosAlbumResult || !allPhotosAlbumResult.values || allPhotosAlbumResult.values.length === 0) {
+          const albumId = await db.createAlbum('all-photos', 'all-photos')
+          smartAlbums.push({ id: albumId, name: 'all-photos' })
         }
       }
 
@@ -780,25 +790,15 @@ export class AlbumManager {
       const thirtyDaysAgo = new Date()
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
 
-      const recentPhotos = await db.photos
-        .where('shooting_date')
-        .above(thirtyDaysAgo)
-        .count()
+      const recentPhotosResult = await db.get('SELECT COUNT(*) as count FROM photos WHERE date_taken >= ?', [thirtyDaysAgo.toISOString().split('T')[0]])
+      const recentPhotos = recentPhotosResult && recentPhotosResult.values && recentPhotosResult.values.length > 0 ? recentPhotosResult.values[0][0] : 0
 
       if (recentPhotos > 0) {
-        const recentAlbum = await db.albums
-          .where('name')
-          .equals('recent')
-          .first()
+        const recentAlbumResult = await db.get('SELECT * FROM albums WHERE name = ?', ['recent'])
 
-        if (!recentAlbum) {
-          const album = await db.createAlbum(
-            'recent',
-            'Recent',
-            new Date().getFullYear(),
-            new Date().getMonth() + 1
-          )
-          smartAlbums.push(album)
+        if (!recentAlbumResult || !recentAlbumResult.values || recentAlbumResult.values.length === 0) {
+          const albumId = await db.createAlbum('recent', 'recent')
+          smartAlbums.push({ id: albumId, name: 'recent' })
         }
       }
 
@@ -812,10 +812,12 @@ export class AlbumManager {
   async organizeExistingPhotos() {
     try {
       // Get all photos without albums
-      const unorganizedPhotos = await db.photos
-        .where('album_id')
-        .equals(0)
-        .toArray()
+      const unorganizedPhotosResult = await db.all('SELECT * FROM photos WHERE album_id IS NULL OR album_id = 0')
+      const unorganizedPhotos = unorganizedPhotosResult ? unorganizedPhotosResult.map(row => ({
+        id: row.values[0],
+        filename: row.values[1],
+        date_taken: row.values[2]
+      })) : []
 
       if (unorganizedPhotos.length === 0) {
         return 0
@@ -825,13 +827,11 @@ export class AlbumManager {
 
       for (const photo of unorganizedPhotos) {
         try {
-          const photoDate = new Date(photo.shooting_date || photo.file_modified_date)
+          const photoDate = new Date(photo.date_taken || Date.now())
           const album = await this.getAlbumForPhoto(photoDate)
 
           // Update photo with album ID
-          await db.photos.update(photo.id, {
-            album_id: album.id
-          })
+          await db.run('UPDATE photos SET album_id = ? WHERE id = ?', [album.id, photo.id])
 
           // Update album photo count
           await this.updateAlbumPhotoCount(album.id)

@@ -1,14 +1,11 @@
 import { db } from './database.js'
 
 // Import piexifjs for EXIF data extraction
+import piexifjs from 'piexifjs'
+
 const loadPiexifjs = async () => {
   try {
-    if (typeof window !== 'undefined' && window.piexifjs) {
-      return window.piexifjs
-    }
-    // For Vite, we need to import it as a module
-    const piexifjs = await import('piexifjs')
-    return piexifjs.default || piexifjs
+    return piexifjs
   } catch (error) {
     console.warn('piexifjs not available, using fallback EXIF extraction')
     return null
@@ -244,12 +241,9 @@ export class ImportManager {
   async importFile(file) {
     try {
       // Check if file already exists
-      const existingPhoto = await db.photos
-        .where('file_path')
-        .equals(file.name) // In a real app, this would be the full path
-        .first()
+      const existingResult = await db.get('SELECT id FROM photos WHERE filepath = ?', [file.name])
 
-      if (existingPhoto) {
+      if (existingResult && existingResult.values && existingResult.values.length > 0) {
         return { imported: false, reason: 'duplicate' }
       }
 
@@ -266,26 +260,15 @@ export class ImportManager {
       // Add photo to database
       const photoData = {
         filename: file.name,
-        file_path: file.name, // In a real app, this would be the full path
+        filepath: file.name, // In a real app, this would be the full path
+        date_taken: shootingDate,
         file_size: file.size,
-        mime_type: file.type,
         width: exifData.width || 0,
         height: exifData.height || 0,
-        shooting_date: shootingDate,
-        file_modified_date: new Date(file.lastModified),
-        thumbnail_data: thumbnailData,
+        thumbnail_path: thumbnailData, // This will be a data URL or path
+        format: file.type.split('/')[1], // Extract format from mime type
         album_id: album.id,
-        // Add EXIF metadata
-        camera: exifData.camera || '',
-        make: exifData.make || '',
-        model: exifData.model || '',
-        iso: exifData.iso || 0,
-        aperture: exifData.aperture || 0,
-        shutter: exifData.shutter || '',
-        focal: exifData.focal || 0,
-        gps_latitude: exifData.gps?.latitude || null,
-        gps_longitude: exifData.gps?.longitude || null,
-        gps_altitude: exifData.gps?.altitude || null
+        checksum: await this.generateChecksum(file)
       }
 
       const photoId = await db.addPhoto(photoData)
@@ -545,6 +528,12 @@ export class ImportManager {
 
       img.src = URL.createObjectURL(file)
     })
+  }
+
+  async generateChecksum(file) {
+    // Simple checksum implementation using file size and last modified
+    // In a real implementation, you might want to use a proper hash function
+    return `${file.size}-${file.lastModified}-${file.name}`
   }
 
   cancelImport() {

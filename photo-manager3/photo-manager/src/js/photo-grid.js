@@ -123,11 +123,16 @@ export class PhotoGrid {
 
     try {
       // Load thumbnail from database
-      const photo = await db.photos.get(photoId)
-      if (photo && photo.thumbnail_data) {
-        const thumbnailUrl = this.blobToUrl(photo.thumbnail_data)
-        this.thumbnails.set(photoId, thumbnailUrl)
-        this.displayThumbnail(thumbnailElement, thumbnailUrl)
+      const photoResult = await db.get('SELECT thumbnail_path FROM photos WHERE id = ?', [photoId])
+      if (photoResult && photoResult.values && photoResult.values.length > 0) {
+        const thumbnailPath = photoResult.values[0][0]
+        if (thumbnailPath) {
+          this.thumbnails.set(photoId, thumbnailPath)
+          this.displayThumbnail(thumbnailElement, thumbnailPath)
+        } else {
+          // Generate thumbnail if not available
+          await this.generateThumbnail(photoId, thumbnailElement)
+        }
       } else {
         // Generate thumbnail if not available
         await this.generateThumbnail(photoId, thumbnailElement)
@@ -160,19 +165,23 @@ export class PhotoGrid {
   async generateThumbnail(photoId, thumbnailElement) {
     try {
       // Get the photo data from the database
-      const photo = await db.photos.get(photoId)
+      const photoResult = await db.get('SELECT * FROM photos WHERE id = ?', [photoId])
 
-      if (!photo) {
+      if (!photoResult || !photoResult.values || photoResult.values.length === 0) {
         this.showPlaceholder(thumbnailElement)
         return
       }
 
-      // If we have the original file data, generate thumbnail
-      // In a real implementation, we would need to handle file access
-      // For now, we'll use the existing thumbnail_data or create a placeholder
-      if (photo.thumbnail_data) {
-        const thumbnailUrl = this.blobToUrl(photo.thumbnail_data)
-        this.displayThumbnail(thumbnailElement, thumbnailUrl)
+      const photo = {
+        id: photoResult.values[0][0],
+        filename: photoResult.values[0][1],
+        filepath: photoResult.values[0][2],
+        thumbnail_path: photoResult.values[0][6]
+      }
+
+      // If we have thumbnail path, use it
+      if (photo.thumbnail_path) {
+        this.displayThumbnail(thumbnailElement, photo.thumbnail_path)
       } else {
         this.showPlaceholder(thumbnailElement)
       }
@@ -237,7 +246,7 @@ export class PhotoGrid {
       const photoData = JSON.parse(decodeURIComponent(item.dataset.photo))
       const matches =
         photoData.filename.toLowerCase().includes(lowerQuery) ||
-        photoData.file_path.toLowerCase().includes(lowerQuery)
+        photoData.filepath.toLowerCase().includes(lowerQuery)
 
       item.style.display = matches ? 'block' : 'none'
     })

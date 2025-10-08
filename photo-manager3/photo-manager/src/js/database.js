@@ -1,34 +1,38 @@
-import Dexie from 'dexie'
+import initSqlJs from 'sql.js'
 
-class PhotoManagerDB extends Dexie {
+class DatabaseManager {
   constructor() {
-    super('PhotoManagerDB')
-
-    this.version(2).stores({
-      albums: '++id, name, display_name, year, month, photo_count, cover_photo_id, created_at, updated_at',
-      photos: '++id, filename, file_path, file_size, mime_type, width, height, shooting_date, file_modified_date, thumbnail_data, album_id, camera, make, model, iso, aperture, shutter, focal, gps_latitude, gps_longitude, gps_altitude',
-      album_order: '++id, album_id, position, created_at, updated_at',
-      search_index: '++id, photo_id, search_text',
-      settings: 'key, value, updated_at'
-    })
+    this.db = null
+    this.initialized = false
+    this.dbName = 'photo-manager.db'
   }
 
   async initialize() {
     try {
-      await this.open()
-
-      // Check if settings exist, if not create defaults
-      const settingsCount = await this.settings.count()
-      if (settingsCount === 0) {
-        await this.settings.bulkAdd([
-          { key: 'thumbnail_size', value: '200', updated_at: new Date() },
-          { key: 'theme', value: 'light', updated_at: new Date() },
-          { key: 'last_import_path', value: '', updated_at: new Date() },
-          { key: 'auto_create_albums', value: 'true', updated_at: new Date() },
-          { key: 'show_hidden_files', value: 'false', updated_at: new Date() }
-        ])
+      if (this.initialized) {
+        return true
       }
 
+      // Initialize SQL.js
+      const SQL = await initSqlJs({
+        locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`
+      })
+
+      // Try to load existing database from localStorage
+      const savedDb = localStorage.getItem('photo-manager-db')
+      if (savedDb) {
+        const data = new Uint8Array(JSON.parse(savedDb))
+        this.db = new SQL.Database(data)
+      } else {
+        // Create new database
+        this.db = new SQL.Database()
+        this.createSchema()
+      }
+
+      // Setup auto-save
+      this.setupAutoSave()
+
+      this.initialized = true
       console.log('Database initialized successfully')
       return true
     } catch (error) {
@@ -37,253 +41,334 @@ class PhotoManagerDB extends Dexie {
     }
   }
 
-  async getSetting(key) {
-    const setting = await this.settings.get(key)
-    return setting ? setting.value : null
+  async ensureInitialized() {
+    if (!this.initialized) {
+      await this.initialize()
+    }
   }
 
-  async setSetting(key, value) {
-    await this.settings.put({
-      key,
-      value,
-      updated_at: new Date()
+  createSchema() {
+    try {
+      // Create albums table
+      this.db.run(`
+        CREATE TABLE IF NOT EXISTS albums (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          display_name TEXT NOT NULL,
+          date_key TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          photo_count INTEGER NOT NULL DEFAULT 0,
+          cover_photo_id INTEGER,
+          date_range_start DATE,
+          date_range_end DATE,
+          created_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_modified TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          is_system BOOLEAN NOT NULL DEFAULT 0,
+          FOREIGN KEY (cover_photo_id) REFERENCES photos(id) ON DELETE SET NULL
+        )
+      `)
+
+      // Create photos table
+      this.db.run(`
+        CREATE TABLE IF NOT EXISTS photos (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          filename TEXT NOT NULL,
+          filepath TEXT NOT NULL,
+          date_taken DATE,
+          file_size INTEGER NOT NULL,
+          width INTEGER,
+          height INTEGER,
+          thumbnail_path TEXT,
+          format TEXT NOT NULL,
+          album_id INTEGER NOT NULL,
+          shooting_date DATE,
+          file_modified_date TIMESTAMP,
+          import_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_modified TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          checksum TEXT,
+          FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,
+          UNIQUE (filename)
+        )
+      `)
+
+      // Create search index (virtual table for FTS)
+      this.db.run(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
+          photo_id,
+          filename,
+          content,
+          tags,
+          tokenize='porter unicode61'
+        )
+      `)
+
+      // Create settings table
+      this.db.run(`
+        CREATE TABLE IF NOT EXISTS settings (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          thumbnail_size INTEGER NOT NULL DEFAULT 200,
+          import_path TEXT,
+          auto_create_albums BOOLEAN NOT NULL DEFAULT 1,
+          show_hidden_files BOOLEAN NOT NULL DEFAULT 0,
+          last_export_path TEXT,
+          theme TEXT NOT NULL DEFAULT 'light',
+          language TEXT NOT NULL DEFAULT 'en',
+          created_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `)
+
+      // Create indexes
+      this.db.run('CREATE INDEX IF NOT EXISTS idx_photos_album_id ON photos(album_id)')
+      this.db.run('CREATE INDEX IF NOT EXISTS idx_photos_date_taken ON photos(date_taken)')
+      this.db.run('CREATE INDEX IF NOT EXISTS idx_photos_import_date ON photos(import_date)')
+      this.db.run('CREATE INDEX IF NOT EXISTS idx_albums_date_key ON albums(date_key)')
+      this.db.run('CREATE INDEX IF NOT EXISTS idx_albums_sort_order ON albums(sort_order)')
+      this.db.run('CREATE INDEX IF NOT EXISTS idx_albums_is_system ON albums(is_system)')
+
+      // Create triggers for search index
+      this.db.run(`
+        CREATE TRIGGER IF NOT EXISTS update_search_index AFTER INSERT ON photos BEGIN
+          INSERT INTO search_index (photo_id, filename) VALUES (new.id, new.filename);
+        END
+      `)
+
+      this.db.run(`
+        CREATE TRIGGER IF NOT EXISTS delete_search_index AFTER DELETE ON photos BEGIN
+          DELETE FROM search_index WHERE photo_id = old.id;
+        END
+      `)
+
+      // Initialize default settings
+      this.db.run(`
+        INSERT OR IGNORE INTO settings (id, thumbnail_size, auto_create_albums, show_hidden_files, theme, language)
+        VALUES (1, 200, 1, 0, 'light', 'en')
+      `)
+
+      console.log('Database schema created successfully')
+    } catch (error) {
+      console.error('Failed to create schema:', error)
+      throw error
+    }
+  }
+
+  setupAutoSave() {
+    // Auto-save every 30 seconds
+    setInterval(() => {
+      if (this.db) {
+        this.saveDatabase()
+      }
+    }, 30000)
+
+    // Save on page unload
+    window.addEventListener('beforeunload', () => {
+      if (this.db) {
+        this.saveDatabase()
+      }
     })
   }
 
-  async createAlbum(name, displayName, year, month) {
+  saveDatabase() {
     try {
-      const existingAlbum = await this.albums
-        .where('name')
-        .equals(name)
-        .first()
+      const data = this.db.export()
+      localStorage.setItem('photo-manager-db', JSON.stringify(Array.from(data)))
+      console.log('Database saved successfully')
+    } catch (error) {
+      console.error('Failed to save database:', error)
+    }
+  }
 
-      if (existingAlbum) {
-        return existingAlbum
+  // Query helper methods
+  run(query, params = []) {
+    if (!this.db) {
+      throw new Error('Database not initialized')
+    }
+    return this.db.run(query, params)
+  }
+
+  all(query, params = []) {
+    if (!this.db) {
+      throw new Error('Database not initialized')
+    }
+    try {
+      const result = this.db.exec(query, params)
+      if (result && result.length > 0) {
+        const columns = result[0].columns
+        return result[0].values.map(row => {
+          const obj = {}
+          columns.forEach((col, index) => {
+            obj[col] = row[index]
+          })
+          return obj
+        })
       }
+      return []
+    } catch (error) {
+      console.error('Error in all query:', error)
+      return []
+    }
+  }
 
-      const album = await this.transaction('rw', [this.albums, this.album_order], async () => {
-        const newAlbum = await this.albums.add({
-          name,
-          display_name: displayName,
-          year,
-          month,
-          photo_count: 0,
-          created_at: new Date(),
-          updated_at: new Date()
+  get(query, params = []) {
+    if (!this.db) {
+      throw new Error('Database not initialized')
+    }
+    try {
+      const result = this.db.exec(query, params)
+      if (result && result.length > 0) {
+        const columns = result[0].columns
+        const values = result[0].values[0]
+        const obj = {}
+        columns.forEach((col, index) => {
+          obj[col] = values[index]
         })
+        return { values: [Object.values(obj)] }
+      }
+      return { values: [] }
+    } catch (error) {
+      console.error('Error in get query:', error)
+      return { values: [] }
+    }
+  }
 
-        const maxPosition = await this.album_order
-          .orderBy('position')
-          .reverse()
-          .first()
+  // Settings methods
+  getSetting(key) {
+    try {
+      const result = this.get(`SELECT ${key} FROM settings WHERE id = 1`)
+      return result && result.values.length > 0 ? result.values[0][0] : null
+    } catch (error) {
+      console.error(`Error getting setting ${key}:`, error)
+      return null
+    }
+  }
 
-        await this.album_order.add({
-          album_id: newAlbum,
-          position: maxPosition ? maxPosition.position + 1 : 0,
-          created_at: new Date(),
-          updated_at: new Date()
-        })
+  setSetting(key, value) {
+    try {
+      this.run(`UPDATE settings SET ${key} = ?, updated_date = CURRENT_TIMESTAMP WHERE id = 1`, [value])
+      this.saveDatabase()
+    } catch (error) {
+      console.error(`Error setting ${key}:`, error)
+      throw error
+    }
+  }
 
-        return newAlbum
-      })
-
-      return album
+  // Album methods
+  createAlbum(name, dateKey, isSystem = false) {
+    try {
+      const stmt = this.db.prepare(`
+        INSERT INTO albums (name, display_name, date_key, is_system, created_date, last_modified)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `)
+      const result = stmt.run([name, name, dateKey, isSystem ? 1 : 0])
+      this.saveDatabase()
+      return result.lastInsertRowid
     } catch (error) {
       console.error('Error creating album:', error)
       throw error
     }
   }
 
-  async addPhoto(photoData) {
+  getAlbums() {
     try {
-      // Check if photo already exists
-      const existingPhoto = await this.photos
-        .where('file_path')
-        .equals(photoData.file_path)
-        .first()
-
-      if (existingPhoto) {
-        return existingPhoto
-      }
-
-      const photo = await this.photos.add({
-        filename: photoData.filename,
-        file_path: photoData.file_path,
-        file_size: photoData.file_size,
-        mime_type: photoData.mime_type,
-        width: photoData.width,
-        height: photoData.height,
-        shooting_date: photoData.shooting_date,
-        file_modified_date: photoData.file_modified_date,
-        thumbnail_data: photoData.thumbnail_data,
-        album_id: photoData.album_id,
-        camera: photoData.camera || '',
-        make: photoData.make || '',
-        model: photoData.model || '',
-        iso: photoData.iso || 0,
-        aperture: photoData.aperture || 0,
-        shutter: photoData.shutter || '',
-        focal: photoData.focal || 0,
-        gps_latitude: photoData.gps_latitude || null,
-        gps_longitude: photoData.gps_longitude || null,
-        gps_altitude: photoData.gps_altitude || null
-      })
-
-      // Add to search index
-      const searchText = [
-        photoData.filename,
-        photoData.camera,
-        photoData.make,
-        photoData.model,
-        photoData.shooting_date ? new Date(photoData.shooting_date).toLocaleDateString() : '',
-        photoData.iso ? `ISO${photoData.iso}` : '',
-        photoData.aperture ? `f/${photoData.aperture}` : '',
-        photoData.focal ? `${photoData.focal}mm` : ''
-      ].filter(Boolean).join(' ').toLowerCase()
-
-      await this.search_index.add({
-        photo_id: photo,
-        search_text: searchText
-      })
-
-      return photo
-    } catch (error) {
-      console.error('Error adding photo:', error)
-      throw error
-    }
-  }
-
-  async getAlbums() {
-    try {
-      const albums = await this.transaction('r', [this.albums, this.album_order], async () => {
-        const order = await this.album_order
-          .orderBy('position')
-          .toArray()
-
-        const albumMap = new Map()
-        order.forEach(item => {
-          albumMap.set(item.album_id, item.position)
-        })
-
-        const albums = await this.albums.toArray()
-
-        return albums
-          .map(album => ({
-            ...album,
-            position: albumMap.get(album.id) || 999
-          }))
-          .sort((a, b) => a.position - b.position)
-      })
-
-      return albums
+      const result = this.all(`
+        SELECT a.*,
+               COUNT(p.id) as actual_photo_count,
+               cover.filename as cover_photo_filename
+        FROM albums a
+        LEFT JOIN photos p ON a.id = p.album_id
+        LEFT JOIN photos cover ON a.cover_photo_id = cover.id
+        GROUP BY a.id
+        ORDER BY a.sort_order, a.date_key
+      `)
+      return { values: result }
     } catch (error) {
       console.error('Error getting albums:', error)
-      return []
+      return { values: [] }
     }
   }
 
-  async getAlbumPhotos(albumId) {
+  updateAlbumOrder(albumId, sortOrder) {
     try {
-      const photos = await this.photos
-        .where('album_id')
-        .equals(albumId)
-        .toArray()
-
-      return photos
-    } catch (error) {
-      console.error('Error getting album photos:', error)
-      return []
-    }
-  }
-
-  async searchPhotos(query) {
-    try {
-      const searchResults = await this.search_index
-        .where('search_text')
-        .startsWithIgnoreCase(query)
-        .toArray()
-
-      const photoIds = searchResults.map(result => result.photo_id)
-
-      if (photoIds.length === 0) {
-        return []
-      }
-
-      const photos = await this.photos
-        .where('id')
-        .anyOf(photoIds)
-        .toArray()
-
-      return photos
-    } catch (error) {
-      console.error('Error searching photos:', error)
-      return []
-    }
-  }
-
-  async updateAlbumOrder(albumId, newPosition) {
-    try {
-      await this.transaction('rw', this.album_order, async () => {
-        const currentOrder = await this.album_order
-          .where('album_id')
-          .equals(albumId)
-          .first()
-
-        if (currentOrder && currentOrder.position !== newPosition) {
-          await this.album_order.update(currentOrder.id, {
-            position: newPosition,
-            updated_at: new Date()
-          })
-        } else if (!currentOrder) {
-          // Create new order entry if it doesn't exist
-          await this.album_order.add({
-            album_id: albumId,
-            position: newPosition,
-            created_at: new Date(),
-            updated_at: new Date()
-          })
-        }
-      })
+      this.run('UPDATE albums SET sort_order = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [sortOrder, albumId])
+      this.saveDatabase()
     } catch (error) {
       console.error('Error updating album order:', error)
       throw error
     }
   }
 
-  async ensureAlbumOrderEntries() {
+  // Photo methods
+  addPhoto(photoData) {
     try {
-      await this.transaction('rw', [this.albums, this.album_order], async () => {
-        const albums = await this.albums.toArray()
-        const existingOrders = await this.album_order.toArray()
-        const existingAlbumIds = new Set(existingOrders.map(order => order.album_id))
+      const stmt = this.db.prepare(`
+        INSERT INTO photos (
+          filename, filepath, date_taken, file_size, width, height,
+          thumbnail_path, format, album_id, shooting_date, checksum
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      const result = stmt.run([
+        photoData.filename,
+        photoData.filepath,
+        photoData.date_taken,
+        photoData.file_size,
+        photoData.width,
+        photoData.height,
+        photoData.thumbnail_path,
+        photoData.format,
+        photoData.album_id,
+        photoData.shooting_date || photoData.date_taken,
+        photoData.checksum
+      ])
 
-        for (let i = 0; i < albums.length; i++) {
-          const album = albums[i]
-          if (!existingAlbumIds.has(album.id)) {
-            await this.album_order.add({
-              album_id: album.id,
-              position: i,
-              created_at: new Date(),
-              updated_at: new Date()
-            })
-          }
-        }
-      })
+      // Update album photo count
+      this.run('UPDATE albums SET photo_count = photo_count + 1 WHERE id = ?', [photoData.album_id])
+
+      this.saveDatabase()
+      return result.lastInsertRowid
     } catch (error) {
-      console.error('Error ensuring album order entries:', error)
+      console.error('Error adding photo:', error)
       throw error
     }
   }
 
-  async deletePhoto(photoId) {
+  getAlbumPhotos(albumId) {
     try {
-      await this.transaction('rw', [this.photos, this.search_index], async () => {
-        await this.photos.delete(photoId)
-        await this.search_index
-          .where('photo_id')
-          .equals(photoId)
-          .delete()
-      })
+      const result = this.all('SELECT * FROM photos WHERE album_id = ? ORDER BY date_taken DESC, import_date DESC', [albumId])
+      return { values: result }
+    } catch (error) {
+      console.error('Error getting album photos:', error)
+      return { values: [] }
+    }
+  }
+
+  searchPhotos(query) {
+    try {
+      const result = this.all(`
+        SELECT p.* FROM photos p
+        WHERE p.filename LIKE ? OR p.filepath LIKE ?
+        ORDER BY p.date_taken DESC
+      `, [`%${query}%`, `%${query}%`])
+      return result
+    } catch (error) {
+      console.error('Error searching photos:', error)
+      return []
+    }
+  }
+
+  deletePhoto(photoId) {
+    try {
+      // Get album_id before deletion
+      const photo = this.get('SELECT album_id FROM photos WHERE id = ?', [photoId])
+
+      this.run('DELETE FROM photos WHERE id = ?', [photoId])
+
+      // Update album photo count
+      if (photo && photo.values && photo.values.length > 0) {
+        const albumId = photo.values[0][0]
+        this.run('UPDATE albums SET photo_count = photo_count - 1 WHERE id = ?', [albumId])
+      }
+
+      this.saveDatabase()
     } catch (error) {
       console.error('Error deleting photo:', error)
       throw error
@@ -291,4 +376,4 @@ class PhotoManagerDB extends Dexie {
   }
 }
 
-export const db = new PhotoManagerDB()
+export const db = new DatabaseManager()

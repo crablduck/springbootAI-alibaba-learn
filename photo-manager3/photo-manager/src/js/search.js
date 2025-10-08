@@ -80,7 +80,7 @@ export class SearchManager {
           const albumPhotos = await db.getAlbumPhotos(this.app.currentAlbum)
           results = albumPhotos.filter(photo =>
             photo.filename.toLowerCase().includes(query.toLowerCase()) ||
-            photo.file_path.toLowerCase().includes(query.toLowerCase())
+            photo.filepath.toLowerCase().includes(query.toLowerCase())
           )
         }
       }
@@ -172,8 +172,13 @@ export class SearchManager {
     let html = ''
 
     for (const [albumId, albumPhotos] of Object.entries(photosByAlbum)) {
-      const album = await db.albums.get(parseInt(albumId))
-      if (album) {
+      const albumResult = await db.get('SELECT * FROM albums WHERE id = ?', [parseInt(albumId)])
+      if (albumResult && albumResult.values && albumResult.values.length > 0) {
+        const album = {
+          id: albumResult.values[0][0],
+          name: albumResult.values[0][1],
+          display_name: albumResult.values[0][1]
+        }
         html += `
           <div class="album-group" data-album-id="${albumId}">
             <div class="album-group-header">
@@ -253,10 +258,19 @@ export class SearchManager {
   // Advanced search features
   async searchByDateRange(startDate, endDate) {
     try {
-      const photos = await db.photos
-        .where('shooting_date')
-        .between(startDate, endDate)
-        .toArray()
+      const photosResult = await db.all('SELECT * FROM photos WHERE date_taken BETWEEN ? AND ?', [startDate, endDate])
+      const photos = photosResult ? photosResult.map(row => ({
+        id: row.values[0],
+        filename: row.values[1],
+        filepath: row.values[2],
+        date_taken: row.values[3],
+        file_size: row.values[4],
+        width: row.values[5],
+        height: row.values[6],
+        thumbnail_path: row.values[7],
+        format: row.values[8],
+        album_id: row.values[9]
+      })) : []
 
       return photos
     } catch (error) {
@@ -267,10 +281,19 @@ export class SearchManager {
 
   async searchBySize(minSize, maxSize) {
     try {
-      const photos = await db.photos
-        .where('file_size')
-        .between(minSize, maxSize)
-        .toArray()
+      const photosResult = await db.all('SELECT * FROM photos WHERE file_size BETWEEN ? AND ?', [minSize, maxSize])
+      const photos = photosResult ? photosResult.map(row => ({
+        id: row.values[0],
+        filename: row.values[1],
+        filepath: row.values[2],
+        date_taken: row.values[3],
+        file_size: row.values[4],
+        width: row.values[5],
+        height: row.values[6],
+        thumbnail_path: row.values[7],
+        format: row.values[8],
+        album_id: row.values[9]
+      })) : []
 
       return photos
     } catch (error) {
@@ -281,10 +304,19 @@ export class SearchManager {
 
   async searchByType(mimeType) {
     try {
-      const photos = await db.photos
-        .where('mime_type')
-        .equals(mimeType)
-        .toArray()
+      const photosResult = await db.all('SELECT * FROM photos WHERE format = ?', [mimeType])
+      const photos = photosResult ? photosResult.map(row => ({
+        id: row.values[0],
+        filename: row.values[1],
+        filepath: row.values[2],
+        date_taken: row.values[3],
+        file_size: row.values[4],
+        width: row.values[5],
+        height: row.values[6],
+        thumbnail_path: row.values[7],
+        format: row.values[8],
+        album_id: row.values[9]
+      })) : []
 
       return photos
     } catch (error) {
