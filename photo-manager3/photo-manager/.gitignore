@@ -22,3 +22,29 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Photo Manager specific
+photo-manager/database/*.db
+photo-manager/database/*.sqlite
+photo-manager/database/*.sqlite3
+*.sqlite
+*.sqlite3
+*.db
+
+# Cache and temporary files
+.cache/
+.temp/
+*.tmp
+*.temp
+thumbnails/
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# Environment files
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local

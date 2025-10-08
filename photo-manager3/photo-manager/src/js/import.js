@@ -290,6 +290,9 @@ export class ImportManager {
 
       const photoId = await db.addPhoto(photoData)
 
+      // Update album photo count
+      await this.app.managers.album.updateAlbumPhotoCount(album.id)
+
       return { imported: true, photoId: photoId }
     } catch (error) {
       console.error('Failed to import file:', file.name, error)

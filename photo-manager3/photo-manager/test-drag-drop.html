@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drag and Drop Test</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: #f8fafc;
+            padding: 2rem;
+        }
+        .test-container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .test-header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+        .test-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 1.5rem;
+            padding: 1.5rem;
+        }
+        .test-card {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.5rem;
+            padding: 1.5rem;
+            cursor: grab;
+            transition: all 0.2s ease;
+            box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+        }
+        .test-card:hover {
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            transform: translateY(-2px);
+        }
+        .test-card.dragging {
+            opacity: 0.5;
+            transform: rotate(2deg);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+        }
+        .test-card.sortable-ghost {
+            opacity: 0.4;
+            background: rgba(37, 99, 235, 0.1);
+            border: 2px dashed #2563eb;
+        }
+        .test-card.sortable-drag {
+            cursor: grabbing;
+            z-index: 1000;
+        }
+        .test-title {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+            color: #1e293b;
+        }
+        .test-description {
+            color: #64748b;
+            font-size: 0.875rem;
+        }
+        .status {
+            position: fixed;
+            top: 1rem;
+            right: 1rem;
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.5rem;
+            padding: 1rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            min-width: 200px;
+        }
+        .status h3 {
+            margin: 0 0 0.5rem 0;
+            font-size: 1rem;
+            color: #1e293b;
+        }
+        .status p {
+            margin: 0;
+            font-size: 0.875rem;
+            color: #64748b;
+        }
+        .reset-btn {
+            margin-top: 2rem;
+            padding: 0.75rem 1.5rem;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            cursor: pointer;
+            transition: background 0.2s ease;
+        }
+        .reset-btn:hover {
+            background: #1d4ed8;
+        }
+    </style>
+</head>
+<body>
+    <div class="test-container">
+        <div class="test-header">
+            <h1>拖拽排序功能测试</h1>
+            <p>拖动卡片来测试拖拽排序功能</p>
+        </div>
+
+        <div id="test-grid" class="test-grid">
+            <div class="test-card" data-id="1">
+                <h3 class="test-title">相册 1</h3>
+                <p class="test-description">第一个测试相册</p>
+            </div>
+            <div class="test-card" data-id="2">
+                <h3 class="test-title">相册 2</h3>
+                <p class="test-description">第二个测试相册</p>
+            </div>
+            <div class="test-card" data-id="3">
+                <h3 class="test-title">相册 3</h3>
+                <p class="test-description">第三个测试相册</p>
+            </div>
+            <div class="test-card" data-id="4">
+                <h3 class="test-title">相册 4</h3>
+                <p class="test-description">第四个测试相册</p>
+            </div>
+            <div class="test-card" data-id="5">
+                <h3 class="test-title">相册 5</h3>
+                <p class="test-description">第五个测试相册</p>
+            </div>
+            <div class="test-card" data-id="6">
+                <h3 class="test-title">相册 6</h3>
+                <p class="test-description">第六个测试相册</p>
+            </div>
+        </div>
+
+        <div style="text-align: center;">
+            <button class="reset-btn" onclick="resetOrder()">重置顺序</button>
+        </div>
+    </div>
+
+    <div class="status">
+        <h3>拖拽状态</h3>
+        <p id="status-text">准备就绪</p>
+        <p id="order-info">当前顺序: 1, 2, 3, 4, 5, 6</p>
+    </div>
+
+    <script type="module">
+        import { db } from './src/js/database.js'
+
+        // 模拟数据
+        const initialOrder = [1, 2, 3, 4, 5, 6]
+        let currentOrder = [...initialOrder]
+
+        // 初始化拖拽
+        async function initDragTest() {
+            try {
+                // 确保数据库已初始化
+                await db.initialize()
+
+                // 动态导入 SortableJS
+                const Sortable = await import('sortablejs')
+
+                const testGrid = document.getElementById('test-grid')
+                const statusText = document.getElementById('status-text')
+                const orderInfo = document.getElementById('order-info')
+
+                const sortable = Sortable.create(testGrid, {
+                    animation: 150,
+                    ghostClass: 'dragging',
+                    dragClass: 'sortable-drag',
+                    handle: '.test-card',
+                    onStart: (evt) => {
+                        statusText.textContent = '开始拖拽...'
+                        testGrid.classList.add('sorting')
+                    },
+                    onEnd: (evt) => {
+                        statusText.textContent = '拖拽完成!'
+                        testGrid.classList.remove('sorting')
+
+                        // 更新当前顺序
+                        currentOrder = Array.from(testGrid.children).map(card =>
+                            parseInt(card.dataset.id)
+                        )
+
+                        orderInfo.textContent = `当前顺序: ${currentOrder.join(', ')}`
+
+                        // 保存到数据库（模拟）
+                        saveOrderToDatabase(currentOrder)
+
+                        setTimeout(() => {
+                            statusText.textContent = '准备就绪'
+                        }, 2000)
+                    },
+                    onMove: (evt) => {
+                        statusText.textContent = '拖拽中...'
+                    }
+                })
+
+                console.log('拖拽测试初始化成功')
+            } catch (error) {
+                console.error('初始化拖拽测试失败:', error)
+                document.getElementById('status-text').textContent = '初始化失败: ' + error.message
+            }
+        }
+
+        // 保存顺序到数据库（模拟）
+        async function saveOrderToDatabase(order) {
+            try {
+                console.log('保存新顺序到数据库:', order)
+
+                // 在实际应用中，这里会调用 db.updateAlbumOrder()
+                await db.transaction('rw', db.album_order, async () => {
+                    for (let i = 0; i < order.length; i++) {
+                        await db.updateAlbumOrder(order[i], i)
+                    }
+                })
+
+                console.log('顺序保存成功')
+            } catch (error) {
+                console.error('保存顺序失败:', error)
+            }
+        }
+
+        // 重置顺序
+        window.resetOrder = function() {
+            const testGrid = document.getElementById('test-grid')
+            const cards = Array.from(testGrid.children)
+
+            // 按原始顺序重新排列
+            initialOrder.forEach(id => {
+                const card = cards.find(c => parseInt(c.dataset.id) === id)
+                if (card) {
+                    testGrid.appendChild(card)
+                }
+            })
+
+            currentOrder = [...initialOrder]
+            document.getElementById('order-info').textContent = `当前顺序: ${currentOrder.join(', ')}`
+            document.getElementById('status-text').textContent = '顺序已重置'
+
+            setTimeout(() => {
+                document.getElementById('status-text').textContent = '准备就绪'
+            }, 2000)
+        }
+
+        // 页面加载完成后初始化
+        document.addEventListener('DOMContentLoaded', initDragTest)
+    </script>
+</body>
+</html>

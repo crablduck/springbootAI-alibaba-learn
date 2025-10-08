@@ -24,6 +24,9 @@ class PhotoManagerApp {
         return
       }
 
+      // Ensure all albums have order entries (for migration)
+      await db.ensureAlbumOrderEntries()
+
       // Initialize managers
       this.managers.album = new AlbumManager(this)
       this.managers.photoGrid = new PhotoGrid(this)
@@ -55,6 +58,11 @@ class PhotoManagerApp {
     // Import button
     document.getElementById('import-btn')?.addEventListener('click', () => {
       this.managers.import.showImportDialog()
+    })
+
+    // Organize button
+    document.getElementById('organize-btn')?.addEventListener('click', () => {
+      this.organizePhotos()
     })
 
     // Search
@@ -120,10 +128,29 @@ class PhotoManagerApp {
   async loadAlbums() {
     try {
       const albums = await db.getAlbums()
-      this.managers.album.renderAlbums(albums)
+      await this.managers.album.renderAlbums(albums)
     } catch (error) {
       console.error('Failed to load albums:', error)
       this.showToast('Failed to load albums', 'error')
+    }
+  }
+
+  async organizePhotos() {
+    try {
+      this.showToast('Organizing photos into albums...', 'info')
+
+      const organizedCount = await this.managers.album.organizeExistingPhotos()
+
+      if (organizedCount > 0) {
+        this.showToast(`Successfully organized ${organizedCount} photos`, 'success')
+        // Refresh albums display
+        await this.loadAlbums()
+      } else {
+        this.showToast('All photos are already organized', 'info')
+      }
+    } catch (error) {
+      console.error('Failed to organize photos:', error)
+      this.showToast('Failed to organize photos', 'error')
     }
   }
 

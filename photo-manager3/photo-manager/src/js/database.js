@@ -234,10 +234,43 @@ class PhotoManagerDB extends Dexie {
             position: newPosition,
             updated_at: new Date()
           })
+        } else if (!currentOrder) {
+          // Create new order entry if it doesn't exist
+          await this.album_order.add({
+            album_id: albumId,
+            position: newPosition,
+            created_at: new Date(),
+            updated_at: new Date()
+          })
         }
       })
     } catch (error) {
       console.error('Error updating album order:', error)
+      throw error
+    }
+  }
+
+  async ensureAlbumOrderEntries() {
+    try {
+      await this.transaction('rw', [this.albums, this.album_order], async () => {
+        const albums = await this.albums.toArray()
+        const existingOrders = await this.album_order.toArray()
+        const existingAlbumIds = new Set(existingOrders.map(order => order.album_id))
+
+        for (let i = 0; i < albums.length; i++) {
+          const album = albums[i]
+          if (!existingAlbumIds.has(album.id)) {
+            await this.album_order.add({
+              album_id: album.id,
+              position: i,
+              created_at: new Date(),
+              updated_at: new Date()
+            })
+          }
+        }
+      })
+    } catch (error) {
+      console.error('Error ensuring album order entries:', error)
       throw error
     }
   }
