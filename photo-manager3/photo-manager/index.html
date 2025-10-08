@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/assets/icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Photo Manager</title>
+    <link rel="stylesheet" href="/src/css/main.css" />
+  </head>
+  <body>
+    <div class="app-container">
+      <!-- Header -->
+      <header class="app-header">
+        <h1 class="app-title">Photo Manager</h1>
+        <div class="app-controls">
+          <button class="btn btn-primary" id="import-btn">
+            <span>📥</span> Import Photos
+          </button>
+          <div class="search-container">
+            <span class="search-icon">🔍</span>
+            <input type="text" class="search-input" id="search-input" placeholder="Search photos...">
+          </div>
+          <select class="btn btn-secondary" id="view-toggle">
+            <option value="current">Current Album</option>
+            <option value="all">All Albums</option>
+          </select>
+        </div>
+      </header>
+
+      <!-- Main Content -->
+      <div class="main-content">
+        <!-- Albums View -->
+        <div id="albums-view" class="content-body">
+          <div class="content-header">
+            <h2>My Albums</h2>
+            <p>Your photo collections organized by date</p>
+          </div>
+          <div id="albums-grid" class="albums-grid">
+            <!-- Albums will be dynamically loaded here -->
+          </div>
+        </div>
+
+        <!-- Photos View -->
+        <div id="photos-view" class="content-body hidden">
+          <div class="content-header">
+            <button class="btn btn-secondary" id="back-to-albums">
+              <span>←</span> Back to Albums
+            </button>
+            <h2>Album Photos</h2>
+            <div class="batch-controls">
+              <label>
+                <input type="checkbox" id="select-all"> Select All
+              </label>
+              <span id="selection-count"></span>
+              <button class="btn btn-secondary batch-operation" id="batch-move" disabled>
+                Move
+              </button>
+              <button class="btn btn-secondary batch-operation" id="batch-delete" disabled>
+                Delete
+              </button>
+            </div>
+          </div>
+          <div id="photos-grid" class="photos-grid">
+            <!-- Photos will be dynamically loaded here -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Import Modal -->
+    <div id="import-modal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 class="modal-title">Import Photos</h3>
+          <button class="modal-close" onclick="document.getElementById('import-modal').classList.add('hidden')">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="import-options">
+            <div class="import-option">
+              <label for="file-input">Select Files:</label>
+              <input type="file" id="file-input" multiple accept="image/*">
+            </div>
+            <div class="import-option">
+              <label for="folder-input">Select Folder:</label>
+              <input type="file" id="folder-input" webkitdirectory directory multiple>
+            </div>
+          </div>
+
+          <div id="import-file-list" class="import-file-list">
+            <!-- Selected files will be shown here -->
+          </div>
+
+          <div class="import-progress">
+            <div id="import-status" class="import-status">Ready to import</div>
+            <div class="progress-bar">
+              <div id="import-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+            </div>
+            <div id="import-progress-text" class="import-progress-text">0%</div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary cancel-btn" onclick="document.getElementById('import-modal').classList.add('hidden')">
+            Cancel
+          </button>
+          <button class="btn btn-primary confirm-btn" id="start-import">
+            Start Import
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Move Modal -->
+    <div id="move-modal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 class="modal-title">Move Photos</h3>
+          <button class="modal-close" onclick="document.getElementById('move-modal').classList.add('hidden')">×</button>
+        </div>
+        <div class="modal-body">
+          <p>Move selected photos to:</p>
+          <select id="target-album" class="btn btn-secondary">
+            <!-- Albums will be loaded here -->
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" onclick="document.getElementById('move-modal').classList.add('hidden')">
+            Cancel
+          </button>
+          <button class="btn btn-primary" id="confirm-move">
+            Move
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete Modal -->
+    <div id="delete-modal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 class="modal-title">Delete Photos</h3>
+          <button class="modal-close" onclick="document.getElementById('delete-modal').classList.add('hidden')">×</button>
+        </div>
+        <div class="modal-body">
+          <p>Are you sure you want to delete the selected photos?</p>
+          <p><strong>This action cannot be undone.</strong></p>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" onclick="document.getElementById('delete-modal').classList.add('hidden')">
+            Cancel
+          </button>
+          <button class="btn btn-primary" id="confirm-delete" style="background-color: #ef4444;">
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hidden file input for folder selection -->
+    <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
+
+    <script type="module" src="/src/js/app.js"></script>
+  </body>
+</html>
