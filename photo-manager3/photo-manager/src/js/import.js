@@ -2,9 +2,26 @@ import { db } from './database.js'
 
 const loadPiexifjs = async () => {
   try {
-    // Use dynamic import to avoid Vite bundling issues
-    const piexifjs = await import('piexifjs/piexif.js')
-    return piexifjs
+    // Try to load from global scope first (CDN)
+    if (window.piexifjs) {
+      return window.piexifjs
+    }
+
+    // Try to require piexifjs (CommonJS approach)
+    if (typeof require !== 'undefined') {
+      const piexifjs = require('piexifjs')
+      return piexifjs
+    }
+
+    // If require is not available, try dynamic import with error handling
+    try {
+      const piexifjsModule = await import('piexifjs')
+      // piexifjs exports a module with all the EXIF methods
+      return piexifjsModule.default || piexifjsModule
+    } catch (importError) {
+      console.warn('Dynamic import failed, trying fallback:', importError)
+      return null
+    }
   } catch (error) {
     console.warn('piexifjs not available, using fallback EXIF extraction', error)
     return null
@@ -242,7 +259,7 @@ export class ImportManager {
       // Check if file already exists
       const existingResult = await db.get('SELECT id FROM photos WHERE filepath = ?', [file.name])
 
-      if (existingResult && existingResult.values && existingResult.values.length > 0) {
+      if (existingResult) {
         return { imported: false, reason: 'duplicate' }
       }
 

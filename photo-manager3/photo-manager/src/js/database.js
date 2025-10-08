@@ -173,6 +173,12 @@ class DatabaseManager {
         VALUES (1, 200, 1, 0, 'light', 'en')
       `)
 
+      // Create sample album for testing
+      this.db.run(`
+        INSERT OR IGNORE INTO albums (name, display_name, date_key, sort_order, photo_count, is_system, created_date, last_modified)
+        VALUES ('2024-01', 'January 2024', '2024-01', 0, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `)
+
       console.log('Database schema created successfully')
     } catch (error) {
       console.error('Failed to create schema:', error)
@@ -246,16 +252,18 @@ class DatabaseManager {
       if (result && result.length > 0) {
         const columns = result[0].columns
         const values = result[0].values[0]
+
+        // Return object format for better compatibility
         const obj = {}
         columns.forEach((col, index) => {
           obj[col] = values[index]
         })
-        return { values: [Object.values(obj)] }
+        return obj
       }
-      return { values: [] }
+      return null
     } catch (error) {
       console.error('Error in get query:', error)
-      return { values: [] }
+      return null
     }
   }
 
@@ -263,7 +271,10 @@ class DatabaseManager {
   getSetting(key) {
     try {
       const result = this.get(`SELECT ${key} FROM settings WHERE id = 1`)
-      return result && result.values.length > 0 ? result.values[0][0] : null
+      if (result) {
+        return result[key]
+      }
+      return null
     } catch (error) {
       console.error(`Error getting setting ${key}:`, error)
       return null
@@ -298,7 +309,8 @@ class DatabaseManager {
 
   getAlbums() {
     try {
-      const result = this.all(`
+      // For SQL.js, we need to handle the result format differently
+      const queryResult = this.db.exec(`
         SELECT a.*,
                COUNT(p.id) as actual_photo_count,
                cover.filename as cover_photo_filename
@@ -309,6 +321,20 @@ class DatabaseManager {
         ORDER BY a.sort_order, a.date_key
       `)
 
+      let result = []
+      if (queryResult && queryResult.length > 0) {
+        const columns = queryResult[0].columns
+        const values = queryResult[0].values
+
+        result = values.map(row => {
+          const obj = {}
+          columns.forEach((col, index) => {
+            obj[col] = row[index]
+          })
+          return obj
+        })
+      }
+
       // Transform the result to match the expected format
       return result.map(row => ({
         id: row.id,
@@ -317,6 +343,7 @@ class DatabaseManager {
         date_key: row.date_key,
         sort_order: row.sort_order,
         photo_count: row.actual_photo_count || 0,
+        actual_photo_count: row.actual_photo_count || 0, // Add this for compatibility
         cover_photo_id: row.cover_photo_id,
         date_range_start: row.date_range_start,
         date_range_end: row.date_range_end,
@@ -337,6 +364,41 @@ class DatabaseManager {
       this.saveDatabase()
     } catch (error) {
       console.error('Error updating album order:', error)
+      throw error
+    }
+  }
+
+  updateAlbumPhotoCount(albumId) {
+    try {
+      const countResult = this.get('SELECT COUNT(*) as count FROM photos WHERE album_id = ?', [albumId])
+      const count = countResult ? countResult.count : 0
+
+      this.run('UPDATE albums SET photo_count = ?, last_modified = CURRENT_TIMESTAMP WHERE id = ?', [count, albumId])
+      this.saveDatabase()
+    } catch (error) {
+      console.error('Error updating album photo count:', error)
+      throw error
+    }
+  }
+
+  getAlbumForPhoto(photoDate) {
+    try {
+      const year = photoDate.getFullYear()
+      const month = (photoDate.getMonth() + 1).toString().padStart(2, '0')
+      const albumName = `${year}-${month}`
+
+      // Try to find existing album
+      let album = this.get('SELECT * FROM albums WHERE name = ?', [albumName])
+
+      if (!album) {
+        // Create new album if it doesn't exist
+        const albumId = this.createAlbum(albumName, albumName, false)
+        album = this.get('SELECT * FROM albums WHERE id = ?', [albumId])
+      }
+
+      return album
+    } catch (error) {
+      console.error('Error getting album for photo:', error)
       throw error
     }
   }
@@ -377,7 +439,23 @@ class DatabaseManager {
 
   getAlbumPhotos(albumId) {
     try {
-      const result = this.all('SELECT * FROM photos WHERE album_id = ? ORDER BY date_taken DESC, import_date DESC', [albumId])
+      // For SQL.js, we need to handle the result format differently
+      const queryResult = this.db.exec('SELECT * FROM photos WHERE album_id = ? ORDER BY date_taken DESC, import_date DESC', [albumId])
+
+      let result = []
+      if (queryResult && queryResult.length > 0) {
+        const columns = queryResult[0].columns
+        const values = queryResult[0].values
+
+        result = values.map(row => {
+          const obj = {}
+          columns.forEach((col, index) => {
+            obj[col] = row[index]
+          })
+          return obj
+        })
+      }
+
       // Transform the result to match the expected format
       return result.map(row => ({
         id: row.id,
@@ -404,11 +482,27 @@ class DatabaseManager {
 
   searchPhotos(query) {
     try {
-      const result = this.all(`
+      // For SQL.js, we need to handle the result format differently
+      const queryResult = this.db.exec(`
         SELECT p.* FROM photos p
         WHERE p.filename LIKE ? OR p.filepath LIKE ?
         ORDER BY p.date_taken DESC
       `, [`%${query}%`, `%${query}%`])
+
+      let result = []
+      if (queryResult && queryResult.length > 0) {
+        const columns = queryResult[0].columns
+        const values = queryResult[0].values
+
+        result = values.map(row => {
+          const obj = {}
+          columns.forEach((col, index) => {
+            obj[col] = row[index]
+          })
+          return obj
+        })
+      }
+
       // Transform the result to match the expected format
       return result.map(row => ({
         id: row.id,
@@ -441,8 +535,8 @@ class DatabaseManager {
       this.run('DELETE FROM photos WHERE id = ?', [photoId])
 
       // Update album photo count
-      if (photo && photo.values && photo.values.length > 0) {
-        const albumId = photo.values[0][0]
+      if (photo && photo.album_id) {
+        const albumId = photo.album_id
         this.run('UPDATE albums SET photo_count = photo_count - 1 WHERE id = ?', [albumId])
       }
 
