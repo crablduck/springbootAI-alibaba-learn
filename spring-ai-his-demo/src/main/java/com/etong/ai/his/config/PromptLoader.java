@@ -1,19 +1,19 @@
 package com.etong.ai.his.config;
 
-import com.alibaba.cloud.nacos.NacosConfigProperties;
-import com.alibaba.nacos.api.config.ConfigService;
-import com.alibaba.nacos.api.config.listener.Listener;
-import com.alibaba.nacos.api.exception.NacosException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.context.config.annotation.RefreshScope;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
+import org.springframework.util.FileCopyUtils;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
 
 @Slf4j
 @Component
@@ -23,55 +23,42 @@ public class PromptLoader {
     @Value("${spring.application.name}")
     private String appName;
 
-    @Autowired
-    private ConfigService configService;
-
-    @Autowired
-    private NacosConfigProperties nacosConfigProperties;
-
     private Map<String, String> promptCache = new ConcurrentHashMap<>();
 
     @PostConstruct
-    public void loadPrompts() throws NacosException {
-        log.info("开始加载Prompt模板配置...");
+    public void loadPrompts() {
+        log.info("开始加载本地Prompt模板配置...");
 
-        loadPrompt("prompt_his_internist.yaml");
-        loadPrompt("prompt_his_pediatrics.yaml");
-        loadPrompt("prompt_his_surgery.yaml");
+        loadPromptFromLocal("prompt_his_internist.yaml");
+        loadPromptFromLocal("prompt_his_pediatrics.yaml");
+        loadPromptFromLocal("prompt_his_surgery.yaml");
 
-        log.info("Prompt模板配置加载完成");
+        log.info("本地Prompt模板配置加载完成，共加载 {} 个模板", promptCache.size());
     }
 
-    private void loadPrompt(String dataId) throws NacosException {
+    
+    private void loadPromptFromLocal(String dataId) {
         try {
-            String group = nacosConfigProperties.getGroup();
-            String content = configService.getConfig(dataId, group, 5000);
-
-            if (content == null || content.trim().isEmpty()) {
-                log.warn("Prompt配置为空: {}", dataId);
+            ClassPathResource resource = new ClassPathResource("prompts/" + dataId);
+            if (!resource.exists()) {
+                log.warn("本地Prompt配置文件不存在: {}", dataId);
                 return;
             }
 
-            promptCache.put(dataId, content);
-            log.info("加载Prompt配置成功: {}", dataId);
+            try (Reader reader = new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8)) {
+                String content = FileCopyUtils.copyToString(reader);
 
-            // 添加配置监听器
-            configService.addListener(dataId, group, new Listener() {
-                @Override
-                public Executor getExecutor() {
-                    return null;
+                if (content == null || content.trim().isEmpty()) {
+                    log.warn("本地Prompt配置为空: {}", dataId);
+                    return;
                 }
 
-                @Override
-                public void receiveConfigInfo(String newConfig) {
-                    log.info("[Prompt配置更新] {}", dataId);
-                    promptCache.put(dataId, newConfig);
-                }
-            });
+                promptCache.put(dataId, content);
+                log.info("从本地加载Prompt配置成功: {}", dataId);
+            }
 
-        } catch (NacosException e) {
-            log.error("加载Prompt配置失败: {}", dataId, e);
-            throw e;
+        } catch (IOException e) {
+            log.error("从本地加载Prompt配置失败: {}", dataId, e);
         }
     }
 
@@ -89,11 +76,8 @@ public class PromptLoader {
     }
 
     public void refreshPrompts() {
-        log.info("手动刷新Prompt配置...");
-        try {
-            loadPrompts();
-        } catch (NacosException e) {
-            log.error("刷新Prompt配置失败", e);
-        }
+        log.info("手动刷新本地Prompt配置...");
+        promptCache.clear();
+        loadPrompts();
     }
 }

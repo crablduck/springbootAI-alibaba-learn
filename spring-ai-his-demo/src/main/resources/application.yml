@@ -8,9 +8,6 @@ spring:
     name: spring-ai-his-demo
 
   ai:
-    azure:
-      openai:
-        enabled: false
     openai:
       api-key: ${DASHSCOPE_API_KEY:sk-d8e24980273a4bba9a0d9f89367f2bce}
       base-url: https://dashscope.aliyuncs.com/compatible-mode
@@ -19,15 +16,12 @@ spring:
           model: qwen-turbo
           temperature: 0.7
           max-tokens: 1000
-    prompt:
-      source: nacos
 
 # 日志配置
 logging:
   level:
     com.etong.ai.his: DEBUG
     org.springframework.ai: DEBUG
-    com.alibaba.cloud.ai: DEBUG
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
     file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
@@ -47,6 +41,6 @@ management:
 # 应用信息
 app:
   info:
-    name: Spring AI Alibaba HIS Demo
+    name: Spring AI HIS Demo
     version: 1.0.0-SNAPSHOT
     description: 医疗信息系统AI集成演示项目
